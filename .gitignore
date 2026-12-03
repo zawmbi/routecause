@@ -1,0 +1,11 @@
+# Raw and processed data stay out of git: large, and re-downloadable from BTS.
+data/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Never commit credentials.
+.env
+.aws/
