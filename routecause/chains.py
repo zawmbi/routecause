@@ -1,7 +1,9 @@
 """Rebuild each aircraft's day as chains of consecutive legs.
 
-A chain is a run of legs flown by one tail value where each leg starts at
-the airport the previous leg ended at. Chains are built across ALL
+A chain is a run of legs flown by one aircraft where each leg starts at
+the airport the previous leg ended at. The aircraft is identified by
+aircraft_id: the tail value, or one half of a tail value that two
+aircraft share (see shared_tails.py). Chains are built across ALL
 carriers, because regional partners report under their own codes. Filter
 by carrier only after this step.
 """
@@ -9,7 +11,7 @@ by carrier only after this step.
 import numpy as np
 import pandas as pd
 
-from routecause.tails import TAIL_OK
+from routecause.tails import TAIL_STATUSES_IN_CHAINS
 
 MAX_GROUND_GAP_MINUTES = 8 * 60
 MINIMUM_TURN_PERCENTILE = 0.05
@@ -25,6 +27,7 @@ BREAK_AIRPORT_MISMATCH = "airport_mismatch"
 BREAK_OVERLAP = "overlap"
 BREAK_SCHEDULED_BEFORE_ARRIVAL = "scheduled_before_previous_arrival"
 BREAK_LONG_GROUND_GAP = "long_ground_gap"
+BREAK_AIRCRAFT_UNCERTAIN = "aircraft_uncertain"
 NO_BREAK = "linked"
 
 CHAIN_COLUMNS = [
@@ -52,14 +55,14 @@ def minutes_between(later_times, earlier_times):
 
 
 def sort_legs_by_tail_and_schedule(legs):
-    """Order each tail's legs by SCHEDULED departure.
+    """Order each aircraft's legs by SCHEDULED departure.
 
     Scheduled order is used because cancelled legs have no actual times.
     The extra sort keys only make ties come out the same way every run.
     """
     return legs.sort_values(
         [
-            "Tail_Number",
+            "aircraft_id",
             "sched_dep_utc",
             "sched_arr_utc",
             "Flight_Number_Reporting_Airline",
@@ -69,8 +72,8 @@ def sort_legs_by_tail_and_schedule(legs):
 
 
 def add_previous_leg_columns(legs):
-    """Copy facts about the previous leg of the same tail onto each row."""
-    by_tail = legs.groupby("Tail_Number", sort=False)
+    """Copy facts about the previous leg of the same aircraft onto each row."""
+    by_tail = legs.groupby("aircraft_id", sort=False)
     legs["prev_dest"] = by_tail["Dest"].shift(1)
     legs["prev_dest_airport_id"] = by_tail["DestAirportID"].shift(1)
     legs["prev_cancelled"] = by_tail["Cancelled"].shift(1)
@@ -123,6 +126,10 @@ def label_chain_breaks(legs, max_ground_gap_minutes):
     long_ground_gap = as_plain_bool(
         legs["sched_turn_minutes"] > max_ground_gap_minutes
     )
+    # Two aircraft sharing this tail value were on the ground at this
+    # airport together, so the previous leg may belong to the other one.
+    # Listed last: it only labels legs that would otherwise be linked.
+    aircraft_uncertain = as_plain_bool(legs["aircraft_uncertain"])
 
     conditions = [
         is_first_leg,
@@ -133,6 +140,7 @@ def label_chain_breaks(legs, max_ground_gap_minutes):
         overlap,
         scheduled_before_arrival,
         long_ground_gap,
+        aircraft_uncertain,
     ]
     reasons = [
         BREAK_FIRST_LEG,
@@ -143,6 +151,7 @@ def label_chain_breaks(legs, max_ground_gap_minutes):
         BREAK_OVERLAP,
         BREAK_SCHEDULED_BEFORE_ARRIVAL,
         BREAK_LONG_GROUND_GAP,
+        BREAK_AIRCRAFT_UNCERTAIN,
     ]
     break_reason = np.select(conditions, reasons, default=NO_BREAK)
     legs["break_reason"] = pd.Series(break_reason, index=legs.index, dtype="string")
@@ -158,10 +167,10 @@ def label_chain_breaks(legs, max_ground_gap_minutes):
 
 
 def add_chain_ids(legs):
-    """Number the chains within each tail and the legs within each chain."""
-    chain_number = legs.groupby("Tail_Number", sort=False)["is_chain_start"].cumsum()
+    """Number the chains within each aircraft and the legs within each chain."""
+    chain_number = legs.groupby("aircraft_id", sort=False)["is_chain_start"].cumsum()
     chain_number_text = chain_number.astype("int64").astype("string").str.zfill(3)
-    legs["chain_id"] = legs["Tail_Number"] + "-" + chain_number_text
+    legs["chain_id"] = legs["aircraft_id"] + "-" + chain_number_text
     legs["leg_seq"] = legs.groupby("chain_id", sort=False).cumcount() + 1
     return legs
 
@@ -174,7 +183,7 @@ def add_first_departure_of_day(legs):
     """
     operated = legs[~legs["Cancelled"]]
     position_in_day = operated.groupby(
-        ["Tail_Number", "FlightDate"], sort=False
+        ["aircraft_id", "FlightDate"], sort=False
     ).cumcount()
     is_first = pd.Series(False, index=legs.index)
     is_first.loc[operated.index] = (position_in_day == 0).to_numpy()
@@ -285,10 +294,11 @@ def add_delay_breakdown(legs):
 def build_chains(flights, max_ground_gap_minutes=MAX_GROUND_GAP_MINUTES):
     """Add chain columns to the flights table.
 
-    Flights whose tail_status is not "ok" keep empty chain columns. They
+    Flights with no usable aircraft_id (blank tail values, and shared
+    tail values that could not be split) keep empty chain columns. They
     stay in the table for the metrics.
     """
-    legs = flights[flights["tail_status"] == TAIL_OK].copy()
+    legs = flights[flights["tail_status"].isin(TAIL_STATUSES_IN_CHAINS)].copy()
     legs = sort_legs_by_tail_and_schedule(legs)
     legs = add_previous_leg_columns(legs)
     legs = label_chain_breaks(legs, max_ground_gap_minutes)

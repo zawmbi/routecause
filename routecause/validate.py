@@ -4,16 +4,16 @@ import pandas as pd
 
 from routecause.causes import CAUSE_REPORTED
 from routecause.chains import sort_legs_by_tail_and_schedule
-from routecause.tails import TAIL_OK
+from routecause.tails import TAIL_STATUSES_IN_CHAINS
 from routecause.timestamps import hhmm_to_minutes
 from routecause.timezones import utc_to_local_text
 
 
 def airport_continuity(flights):
     """Share of consecutive legs where destination equals the next origin."""
-    legs = flights[flights["tail_status"] == TAIL_OK]
+    legs = flights[flights["tail_status"].isin(TAIL_STATUSES_IN_CHAINS)]
     legs = sort_legs_by_tail_and_schedule(legs)
-    by_tail = legs.groupby("Tail_Number", sort=False)
+    by_tail = legs.groupby("aircraft_id", sort=False)
 
     # Compared by AirportID because an airport code can change.
     previous_dest = by_tail["DestAirportID"].shift(1)

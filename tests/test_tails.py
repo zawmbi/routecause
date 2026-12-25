@@ -75,7 +75,7 @@ def test_tail_values_are_uppercased_so_one_aircraft_is_one_chain():
     assert legs.loc[0, "chain_id"] == legs.loc[1, "chain_id"]
 
 
-def test_tail_value_with_many_simultaneous_flights_is_excluded():
+def test_tail_value_with_many_simultaneous_flights_is_labelled():
     # One tail value flying ORD-DEN and SFO-EWR at the same moment.
     rows = [
         make_leg("N9", "ORD", "DEN", "2026-03-10", "0900", elapsed=180),

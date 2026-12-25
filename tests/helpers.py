@@ -9,6 +9,7 @@ import pandas as pd
 
 from routecause.load import RAW_COLUMNS, TEXT_COLUMNS, clean_flag_columns
 from routecause.pipeline import build_legs
+from routecause.tails import SIMULTANEOUS_OVERLAP_THRESHOLD
 
 ZONE_BY_CODE = {
     "ORD": "America/Chicago",
@@ -44,9 +45,22 @@ AIRPORT_SEQ_ID_BY_CODE = {
     "DJT": 60002,
 }
 
+# Real (latitude, longitude) of each airport.
+COORDINATES_BY_CODE = {
+    "ORD": (41.98, -87.90),
+    "DEN": (39.86, -104.67),
+    "SFO": (37.62, -122.37),
+    "EWR": (40.69, -74.17),
+    "PHX": (33.43, -112.01),
+    "PBI": (26.68, -80.10),
+    "DJT": (26.68, -80.10),
+}
+
 TEST_ZONES = {}
+TEST_COORDINATES = {}
 for airport_code, airport_seq_id in AIRPORT_SEQ_ID_BY_CODE.items():
     TEST_ZONES[airport_seq_id] = ZONE_BY_CODE[airport_code]
+    TEST_COORDINATES[airport_seq_id] = COORDINATES_BY_CODE[airport_code]
 
 
 def make_leg(
@@ -107,10 +121,16 @@ def make_raw_flights(rows):
     return clean_flag_columns(flights)
 
 
-def run_pipeline(rows):
-    """Build the legs table from hand-made rows."""
+def run_pipeline(rows, overlap_threshold=SIMULTANEOUS_OVERLAP_THRESHOLD):
+    """Build the legs table from hand-made rows.
+
+    A test about shared tail values passes a low overlap_threshold, so
+    that a handful of legs is enough to count as simultaneous flights.
+    """
     raw_flights = make_raw_flights(rows)
-    legs, _, _ = build_legs(raw_flights, TEST_ZONES)
+    legs, _, _ = build_legs(
+        raw_flights, TEST_ZONES, TEST_COORDINATES, overlap_threshold
+    )
     return legs
 
 

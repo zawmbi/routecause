@@ -1,8 +1,10 @@
 """Decide which tail values can be used to rebuild an aircraft's day.
 
-No row is deleted here. Each flight gets a tail_status, and only flights
-with status "ok" are used for chains. Every flight stays in the table so
-completion factor and cancellation counts remain complete.
+No row is deleted here. Each flight gets a tail_status. Flights with
+status "ok" are used for chains, and so are flights whose shared tail
+value was split into two aircraft (see shared_tails.py). Every flight
+stays in the table so completion factor and cancellation counts remain
+complete.
 """
 
 import pandas as pd
@@ -10,6 +12,10 @@ import pandas as pd
 TAIL_OK = "ok"
 TAIL_BLANK = "blank"
 TAIL_SIMULTANEOUS = "simultaneous_flights"
+TAIL_SPLIT = "split_into_two_aircraft"
+
+# Statuses whose flights have an aircraft_id and go into chains.
+TAIL_STATUSES_IN_CHAINS = [TAIL_OK, TAIL_SPLIT]
 
 # A tail value with this many in-the-air overlaps in one month is treated
 # as covering more than one aircraft. In March 2026 the values fell into
@@ -28,8 +34,11 @@ def clean_tail_numbers(flights):
     return flights
 
 
-def count_air_overlaps_by_tail(flights):
-    """Count, per tail value, legs that take off before an earlier leg lands.
+def count_air_overlaps(flights, id_column):
+    """Count, per aircraft, legs that take off before an earlier leg lands.
+
+    id_column names the column that identifies the aircraft: Tail_Number
+    before shared tail values are split, aircraft_id after.
 
     Wheels-off is actual departure plus taxi-out. Wheels-on is actual
     arrival minus taxi-in. Legs missing either time (cancelled, diverted)
@@ -43,21 +52,26 @@ def count_air_overlaps_by_tail(flights):
     )
     airborne = pd.DataFrame(
         {
-            "Tail_Number": flights["Tail_Number"],
+            id_column: flights[id_column],
             "wheels_off": wheels_off,
             "wheels_on": wheels_on,
         }
     )
-    airborne = airborne.dropna(subset=["wheels_off", "wheels_on"])
-    airborne = airborne[airborne["Tail_Number"] != ""]
-    airborne = airborne.sort_values(["Tail_Number", "wheels_off"])
+    airborne = airborne.dropna(subset=[id_column, "wheels_off", "wheels_on"])
+    airborne = airborne[airborne[id_column] != ""]
+    airborne = airborne.sort_values([id_column, "wheels_off"])
 
-    # Latest landing seen on this tail before the current leg.
-    latest_landing = airborne.groupby("Tail_Number")["wheels_on"].cummax()
-    earlier_latest_landing = latest_landing.groupby(airborne["Tail_Number"]).shift(1)
+    # Latest landing seen on this aircraft before the current leg.
+    latest_landing = airborne.groupby(id_column)["wheels_on"].cummax()
+    earlier_latest_landing = latest_landing.groupby(airborne[id_column]).shift(1)
 
     is_overlap = airborne["wheels_off"] < earlier_latest_landing
-    return airborne[is_overlap].groupby("Tail_Number").size()
+    return airborne[is_overlap].groupby(id_column).size()
+
+
+def count_air_overlaps_by_tail(flights):
+    """In-the-air overlaps per reported tail value."""
+    return count_air_overlaps(flights, "Tail_Number")
 
 
 def add_tail_status(flights, overlap_threshold=SIMULTANEOUS_OVERLAP_THRESHOLD):

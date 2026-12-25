@@ -12,6 +12,7 @@ import pandas as pd
 # Let the script import the routecause package from the repo root.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from routecause.airports import load_airport_coordinates  # noqa: E402
 from routecause.causes import (  # noqa: E402
     CAUSE_REPORTED,
     describe_reported_causes,
@@ -21,6 +22,7 @@ from routecause.chains import NO_BREAK  # noqa: E402
 from routecause.load import load_month  # noqa: E402
 from routecause.metrics import summarize_metrics  # noqa: E402
 from routecause.pipeline import build_legs  # noqa: E402
+from routecause.shared_tails import summarize_split_tails  # noqa: E402
 from routecause.tails import count_air_overlaps_by_tail, summarize_tail_status  # noqa: E402
 from routecause.timezones import load_airport_timezones, utc_to_local_text  # noqa: E402
 from routecause.trace import get_chain, trace_back  # noqa: E402
@@ -47,17 +49,23 @@ def report_tail_cleaning(raw_flights, legs):
     print_section("Tail values")
     print(summarize_tail_status(legs).to_string(index=False))
 
-    excluded = legs[legs["tail_status"] == "simultaneous_flights"]
-    print()
-    print("Tail values excluded for simultaneous flights:")
-    print(sorted(excluded["Tail_Number"].unique()))
-
     overlaps_by_tail = count_air_overlaps_by_tail(legs)
     print()
     print("Tail values with any in-the-air overlap:", len(overlaps_by_tail))
     print("In-the-air overlaps in total:", int(overlaps_by_tail.sum()))
     print("Overlaps per tail value, for every tail value that has one:")
     print(overlaps_by_tail.sort_values(ascending=False).to_string())
+
+    print()
+    print("Tail values split into two aircraft, one row per aircraft.")
+    print("uncertain_legs: both aircraft were at the airport, so the chain")
+    print("is broken there. overlaps_left: in-the-air overlaps after the split.")
+    print(summarize_split_tails(legs).to_string(index=False))
+
+    excluded = legs[legs["tail_status"] == "simultaneous_flights"]
+    print()
+    print("Tail values still excluded for simultaneous flights:")
+    print(sorted(excluded["Tail_Number"].unique()))
 
     only_cancelled = legs[legs["tail_only_cancelled"]]
     print()
@@ -280,7 +288,11 @@ def main():
 
     raw_flights = load_month(csv_path)
     zone_by_airport = load_airport_timezones(timezone_path)
-    legs, carrier_airport_turns, carrier_turns = build_legs(raw_flights, zone_by_airport)
+    # The time zone table also holds each airport's coordinates.
+    coordinates_by_airport = load_airport_coordinates(timezone_path)
+    legs, carrier_airport_turns, carrier_turns = build_legs(
+        raw_flights, zone_by_airport, coordinates_by_airport
+    )
 
     print("Rows in file:", f"{len(raw_flights):,}")
     print("Rows in output:", f"{len(legs):,}")
